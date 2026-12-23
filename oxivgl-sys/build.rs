@@ -286,7 +286,7 @@ fn contains_ident(src: &str, ident: &str) -> bool {
 }
 
 /// Top-level directories of the LVGL tree that nothing in this build reads or patches.
-const LVGL_UNUSED_DIRS: &[&str] = &["tests", "docs", "scripts", "examples"];
+const LVGL_UNUSED_DIRS: &[&str] = &["tests", "docs", "examples"];
 
 /// Where the downloaded LVGL tarball is kept between builds: `LVGL_CACHE_DIR`, else
 /// `$CARGO_HOME/oxivgl-sys` (`~/.cargo` by default), else `OUT_DIR`.
@@ -362,7 +362,7 @@ fn ensure_lvgl_source(out_dir: &Path) -> PathBuf {
         }
     };
 
-    // Extract, leaving out the trees the build never reads (LVGL's own tests, docs, scripts and
+    // Extract, leaving out the trees the build never reads (LVGL's own tests, docs and
     // examples are about 110 MB of the 180 MB tree).
     let decoder = flate2::read::GzDecoder::new(&tarball[..]);
     let mut archive = tar::Archive::new(decoder);
