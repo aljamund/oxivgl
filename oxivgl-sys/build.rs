@@ -205,6 +205,18 @@ fn emit_demo_flags(bindings_path: &Path) {
     }
 }
 
+/// Emit `cargo:log=1` when the application's `lv_conf.h` enabled `LV_USE_LOG`
+/// and `lv_log_register_print_cb` therefore reached the bindings. Via
+/// `links = "lv"` this arrives at `oxivgl`'s build script as `DEP_LV_LOG`, which
+/// turns it into the `lvgl_log` cfg that gates registering the log callback — so
+/// a size- or speed-conscious application can compile LVGL's logging out.
+fn emit_log_flags(bindings_path: &Path) {
+    let src = std::fs::read_to_string(bindings_path).unwrap_or_default();
+    if contains_ident(&src, "lv_log_register_print_cb") {
+        println!("cargo:log=1");
+    }
+}
+
 /// Emit `cargo:qrcode=1` when the application's `lv_conf.h` enabled
 /// `LV_USE_QRCODE` and the QR code declarations therefore reached the bindings.
 /// Via `links = "lv"` this arrives at `oxivgl`'s build script as
@@ -407,6 +419,7 @@ fn main() {
         emit_stdlib_flags(&bindings_path);
         emit_demo_flags(&bindings_path);
         emit_qrcode_flags(&bindings_path);
+        emit_log_flags(&bindings_path);
         return;
     }
 
@@ -797,6 +810,9 @@ fn main() {
 
     // And for the QR code widget, an LVGL extra that is off by default.
     emit_qrcode_flags(&bindings_path);
+
+    // And for LVGL's logging, which an application may compile out.
+    emit_log_flags(&bindings_path);
 
     // From the bindings, not a scan of lv_conf.h: the value may arrive via an
     // #include. Getting it wrong is quiet — the sources are absent and the

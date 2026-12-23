@@ -58,6 +58,15 @@ fn emit_demo_cfgs() {
     }
 }
 
+/// Turn the `log` metadata emitted by `oxivgl-sys` into the `lvgl_log` cfg.
+/// With `LV_USE_LOG 0` there is no `lv_log_register_print_cb` to call.
+fn emit_log_cfgs() {
+    println!("cargo::rustc-check-cfg=cfg(lvgl_log)");
+    if std::env::var_os("DEP_LV_LOG").is_some() {
+        println!("cargo::rustc-cfg=lvgl_log");
+    }
+}
+
 /// Turn the `qrcode` metadata emitted by `oxivgl-sys` into the `lvgl_qrcode`
 /// cfg that gates `oxivgl::widgets::Qrcode`, so the wrapper exists exactly when
 /// `LV_USE_QRCODE` put the `lv_qrcode_*` symbols in the bindings.
@@ -92,6 +101,9 @@ fn main() {
 
     // QR code widget gating, likewise on every build.
     emit_qrcode_cfgs();
+
+    // LVGL logging gating, likewise on every build.
+    emit_log_cfgs();
 
     // docs.rs has no lv_conf.h and oxivgl-sys skips C compilation under DOCS_RS,
     // so skip image asset generation here too — only Rust docs need to render.

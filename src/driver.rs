@@ -21,6 +21,7 @@ fn init_common() {
     // SAFETY: guarded by INITIALIZED — lv_init is called exactly once.
     unsafe {
         lv_init();
+        #[cfg(lvgl_log)]
         lv_log_register_print_cb(Some(lvgl_log_print));
         lv_tick_set_cb(Some(get_tick_ms));
     }
