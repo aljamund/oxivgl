@@ -1,0 +1,144 @@
+blend: masked fills into swapped RGB565 skip what is transparent
+
+A masked color fill (arcs, rounded corners, lines, glyphs) into an
+LV_COLOR_FORMAT_RGB565_SWAPPED buffer called lv_color_16_16_mix() for every
+pixel of the partly covered pairs, across a translation unit, and with an
+opacity below LV_OPA_MAX it did so for every pixel of the row, transparent or
+not. Decide on four mask bytes at a time, keep the foreground's channels spread
+between pixels, and inline the mix.
+
+The pixels are the same: the early returns in lv_color_16_16_mix() are
+shortcuts, not special cases, so the arithmetic alone gives the same result.
+
+--- a/src/draw/sw/blend/lv_draw_sw_blend_to_rgb565_swapped.c
++++ b/src/draw/sw/blend/lv_draw_sw_blend_to_rgb565_swapped.c
+@@ -79,6 +79,10 @@
+ 
+ static inline void * /* LV_ATTRIBUTE_FAST_MEM */ drawbuf_next_row(const void * buf, uint32_t stride);
+ 
++static inline uint32_t /* LV_ATTRIBUTE_FAST_MEM */ lv_color_16_spread(uint16_t c);
++
++static inline uint16_t /* LV_ATTRIBUTE_FAST_MEM */ lv_color_16_mix_swapped(uint32_t fg, uint16_t dest, uint8_t mix);
++
+ /**********************
+  *  STATIC VARIABLES
+  **********************/
+@@ -338,41 +342,34 @@
+     /*Masked with full opacity*/
+     else if(mask && opa >= LV_OPA_MAX) {
+         if(LV_RESULT_INVALID == LV_DRAW_SW_COLOR_BLEND_TO_RGB565_SWAPPED_WITH_MASK(dsc)) {
++            const uint32_t fg = lv_color_16_spread(color16);
+             for(y = 0; y < h; y++) {
+                 x = 0;
+-                if((lv_uintptr_t)(mask) & 0x1) {
+-                    uint16_t px = dest_buf_u16[x];
+-                    px = lv_color_swap_16(px); /* Swap destination */
+-                    px = lv_color_16_16_mix(color16, px, mask[x]); /* Color mix */
+-                    dest_buf_u16[x] = lv_color_swap_16(px); /* Write back swapped */
+-                    x++;
++                /*Pixel by pixel until the mask is word aligned*/
++                for(; x < w && ((lv_uintptr_t)&mask[x] & 0x3); x++) {
++                    dest_buf_u16[x] = lv_color_16_mix_swapped(fg, dest_buf_u16[x], mask[x]);
+                 }
+ 
+-                for(; x <= w - 2; x += 2) {
+-                    uint16_t mask16 = *((uint16_t *)&mask[x]);
+-                    if(mask16 == 0xFFFF) {
++                /*Most of a mask is fully transparent or fully covered, so decide on 4 pixels at once*/
++                for(; x <= w - 4; x += 4) {
++                    uint32_t mask32 = *((const uint32_t *)&mask[x]);
++                    if(mask32 == 0) continue;
++                    if(mask32 == 0xFFFFFFFF) {
+                         dest_buf_u16[x + 0] = color16_swapped;
+                         dest_buf_u16[x + 1] = color16_swapped;
++                        dest_buf_u16[x + 2] = color16_swapped;
++                        dest_buf_u16[x + 3] = color16_swapped;
+                     }
+-                    else if(mask16 != 0) {
+-                        uint16_t px0 = lv_color_swap_16(dest_buf_u16[x + 0]); /* Swap destination */
+-                        uint16_t px1 = lv_color_swap_16(dest_buf_u16[x + 1]); /* Swap destination */
+-
+-                        px0 = lv_color_16_16_mix(color16, px0, mask[x + 0]); /* Color mix */
+-                        px1 = lv_color_16_16_mix(color16, px1, mask[x + 1]); /* Color mix */
+-
+-                        dest_buf_u16[x + 0] = lv_color_swap_16(px0); /* Write back swapped */
+-                        dest_buf_u16[x + 1] = lv_color_swap_16(px1); /* Write back swapped */
+-
++                    else {
++                        dest_buf_u16[x + 0] = lv_color_16_mix_swapped(fg, dest_buf_u16[x + 0], mask[x + 0]);
++                        dest_buf_u16[x + 1] = lv_color_16_mix_swapped(fg, dest_buf_u16[x + 1], mask[x + 1]);
++                        dest_buf_u16[x + 2] = lv_color_16_mix_swapped(fg, dest_buf_u16[x + 2], mask[x + 2]);
++                        dest_buf_u16[x + 3] = lv_color_16_mix_swapped(fg, dest_buf_u16[x + 3], mask[x + 3]);
+                     }
+                 }
+ 
+                 for(; x < w ; x++) {
+-                    uint16_t px = dest_buf_u16[x];
+-                    px = lv_color_swap_16(px); /* Swap destination */
+-                    px = lv_color_16_16_mix(color16, px, mask[x]); /* Color mix */
+-                    dest_buf_u16[x] = lv_color_swap_16(px); /* Write back swapped */
+-
++                    dest_buf_u16[x] = lv_color_16_mix_swapped(fg, dest_buf_u16[x], mask[x]);
+                 }
+                 dest_buf_u16 = drawbuf_next_row(dest_buf_u16, dest_stride);
+                 mask += mask_stride;
+@@ -382,15 +379,19 @@
+     /*Masked with opacity*/
+     else if(mask && opa < LV_OPA_MAX) {
+         if(LV_RESULT_INVALID == LV_DRAW_SW_COLOR_BLEND_TO_RGB565_SWAPPED_MIX_MASK_OPA(dsc)) {
++            const uint32_t fg = lv_color_16_spread(color16);
+             for(y = 0; y < h; y++) {
+-                for(x = 0; x < w; x++) {
+-                    uint16_t px = dest_buf_u16[x];
+-                    px = lv_color_swap_16(px); /* Swap destination */
+-
+-                    uint8_t mix_opa = LV_OPA_MIX2(mask[x], opa);
+-                    px = lv_color_16_16_mix(color16, px, mix_opa); /* Color mix */
+-
+-                    dest_buf_u16[x] = lv_color_swap_16(px); /* Write back swapped */
++                x = 0;
++                while(x < w) {
++                    /*Nothing to draw where the mask is transparent*/
++                    if(((lv_uintptr_t)&mask[x] & 0x3) == 0) {
++                        while(x <= w - 4 && *((const uint32_t *)&mask[x]) == 0) x += 4;
++                        if(x >= w) break;
++                    }
++                    if(mask[x]) {
++                        dest_buf_u16[x] = lv_color_16_mix_swapped(fg, dest_buf_u16[x], LV_OPA_MIX2(mask[x], opa));
++                    }
++                    x++;
+                 }
+                 dest_buf_u16 = drawbuf_next_row(dest_buf_u16, dest_stride);
+                 mask += mask_stride;
+@@ -1549,7 +1550,31 @@
+ }
+ 
+ #endif
++
++/**
++ * Spread an RGB565 color's channels over 32 bits, as `lv_color_16_16_mix` does, so that all three
++ * can be multiplied at once.
++ */
++static inline uint32_t LV_ATTRIBUTE_FAST_MEM lv_color_16_spread(uint16_t c)
++{
++    return (c | ((uint32_t)c << 16)) & 0x7E0F81F;
++}
+ 
++/**
++ * `lv_color_16_16_mix` for a foreground that stays the same over many pixels.
++ * Gives the same result for every input; its early returns only save the arithmetic.
++ * @param fg    the foreground from `lv_color_16_spread`
++ * @param dest  the destination pixel, byte swapped
++ * @param mix   the opacity of the foreground
++ * @return      the mixed pixel, byte swapped
++ */
++static inline uint16_t LV_ATTRIBUTE_FAST_MEM lv_color_16_mix_swapped(uint32_t fg, uint16_t dest, uint8_t mix)
++{
++    uint32_t bg = lv_color_16_spread(lv_color_swap_16(dest));
++    uint32_t res = ((((fg - bg) * (((uint32_t)mix + 4) >> 3)) >> 5) + bg) & 0x7E0F81F;
++    return lv_color_swap_16((uint16_t)((res >> 16) | res));
++}
++
+ static inline void * LV_ATTRIBUTE_FAST_MEM drawbuf_next_row(const void * buf, uint32_t stride)
+ {
+     return (void *)((uint8_t *)buf + stride);
